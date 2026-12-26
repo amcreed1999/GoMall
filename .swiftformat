@@ -1,0 +1,17 @@
+--swiftversion 6.0
+--indent 4
+--maxwidth 140
+--wraparguments before-first
+--wrapparameters before-first
+--funcattributes prev-line
+--typeattributes prev-line
+--ranges no-space
+--ifdef no-indent
+--patternlet hoist
+--stripunusedargs closure-only
+--self remove
+--importgrouping testable-bottom
+--commas always
+--trimwhitespace always
+--trailingclosures
+--exclude .build,Derived,DerivedData,Tuist
