@@ -1,0 +1,50 @@
+disabled_rules:
+  - trailing_whitespace
+  - todo
+
+opt_in_rules:
+  - empty_count
+  - explicit_init
+  - fatal_error_message
+  - first_where
+  - force_unwrapping
+  - overridden_super_call
+  - redundant_nil_coalescing
+  - sorted_imports
+  - unneeded_parentheses_in_closure_argument
+  - vertical_whitespace_closing_braces
+
+included:
+  - ConversationCoach
+  - ConversationCoachCore
+  - Core
+  - Features
+  - Models
+  - WatchApp
+  - Tests
+
+excluded:
+  - .build
+  - Derived
+  - DerivedData
+  - Tuist
+  - "*.xcodeproj"
+  - "*.xcworkspace"
+
+line_length:
+  warning: 140
+  error: 200
+
+identifier_name:
+  min_length: 2
+  excluded:
+    - id
+    - x
+    - y
+    - i
+
+type_name:
+  min_length: 3
+  max_length: 50
+
+reporter: xcode

@@ -1,0 +1,50 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode
+DerivedData/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+xcuserdata/
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+*.hmap
+*.ipa
+*.xcarchive
+*.xcresult
+
+# Generated Tuist / Xcode projects
+*.xcodeproj
+*.xcworkspace
+Derived/
+
+# Tuist
+.tuist-cache/
+.tuist-bin/
+Tuist/.build/
+Tuist/Dependencies/
+graph.json
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Linux Swift
+.build-linux/
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
