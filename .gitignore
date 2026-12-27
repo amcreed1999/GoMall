@@ -43,6 +43,18 @@ Package.resolved
 # Linux Swift
 .build-linux/
 
+# Local signing / secrets (never commit)
+*.xcconfig.local
+Config.local.xcconfig
+.env
+.env.*
+!.env.example
+*.p12
+*.mobileprovision
+*.cer
+*.pem
+*.key
+
 # Editors
 .idea/
 .vscode/
