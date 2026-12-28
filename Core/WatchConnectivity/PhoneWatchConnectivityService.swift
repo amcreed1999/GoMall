@@ -7,7 +7,14 @@ import UIKit
 
 /// iPhone WatchConnectivity bridge. Coaching haptics prefer the Watch and fall back to the phone.
 public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCSessionDelegate, @unchecked Sendable {
-    public private(set) var connectionState: WatchConnectionState = .unavailable
+    private let stateLock = NSLock()
+    private var _connectionState: WatchConnectionState = .unavailable
+
+    public var connectionState: WatchConnectionState {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _connectionState
+    }
 
     public override init() {
         super.init()
@@ -15,7 +22,7 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
 
     public func activate() {
         guard WCSession.isSupported() else {
-            connectionState = .unavailable
+            setConnectionState(.unavailable)
             return
         }
         let session = WCSession.default
@@ -30,25 +37,26 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
         refreshState(session)
         guard session.activationState == .activated else { return false }
 
-        let payload: [String: Any] = [
-            "id": event.id.uuidString,
-            "type": event.type.rawValue,
-            "timestamp": event.timestamp,
-            "message": event.message,
-        ]
+        // Build the payload and snapshot reachability on this thread before any await.
+        let payload = event.watchConnectivityPayload
+        let isReachable = session.isReachable
 
-        if session.isReachable {
+        if isReachable {
             return await withCheckedContinuation { continuation in
-                session.sendMessage(payload, replyHandler: { _ in
-                    continuation.resume(returning: true)
-                }, errorHandler: { _ in
-                    continuation.resume(returning: false)
-                })
+                WCSession.default.sendMessage(
+                    payload,
+                    replyHandler: { _ in
+                        continuation.resume(returning: true)
+                    },
+                    errorHandler: { _ in
+                        continuation.resume(returning: false)
+                    }
+                )
             }
         }
 
         do {
-            try session.updateApplicationContext(payload)
+            try WCSession.default.updateApplicationContext(payload)
             return true
         } catch {
             return false
@@ -61,8 +69,8 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
         error: Error?
     ) {
         _ = error
-        refreshState(session)
         _ = activationState
+        refreshState(session)
     }
 
     public func sessionDidBecomeInactive(_ session: WCSession) {
@@ -79,17 +87,26 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
     }
 
     private func refreshState(_ session: WCSession) {
+        // Snapshot WCSession properties on the delegate/caller thread; do not retain `session`.
+        let next: WatchConnectionState
         if !WCSession.isSupported() {
-            connectionState = .unavailable
+            next = .unavailable
         } else if session.activationState != .activated {
-            connectionState = .inactive
+            next = .inactive
         } else if session.isReachable {
-            connectionState = .reachable
+            next = .reachable
         } else if session.isPaired && session.isWatchAppInstalled {
-            connectionState = .connected
+            next = .connected
         } else {
-            connectionState = .inactive
+            next = .inactive
         }
+        setConnectionState(next)
+    }
+
+    private func setConnectionState(_ state: WatchConnectionState) {
+        stateLock.lock()
+        _connectionState = state
+        stateLock.unlock()
     }
 }
 
@@ -105,15 +122,38 @@ public final class PhoneHapticPlayer: HapticPlaying, @unchecked Sendable {
 }
 
 public final class PreviewWatchConnectivityService: WatchConnecting, @unchecked Sendable {
-    public var connectionState: WatchConnectionState = .reachable
-    public private(set) var sentEvents: [CoachingEvent] = []
+    private let lock = NSLock()
+    private var _connectionState: WatchConnectionState = .reachable
+    private var _sentEvents: [CoachingEvent] = []
+
+    public var connectionState: WatchConnectionState {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _connectionState
+        }
+        set {
+            lock.lock()
+            _connectionState = newValue
+            lock.unlock()
+        }
+    }
+
+    public var sentEvents: [CoachingEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _sentEvents
+    }
 
     public init() {}
 
     public func activate() {}
 
     public func sendCoachingEvent(_ event: CoachingEvent) async -> Bool {
-        sentEvents.append(event)
-        return connectionState == .reachable || connectionState == .connected
+        lock.lock()
+        _sentEvents.append(event)
+        let state = _connectionState
+        lock.unlock()
+        return state == .reachable || state == .connected
     }
 }

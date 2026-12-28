@@ -40,8 +40,12 @@ public final class LiveAudioCaptureService: AudioCapturing, @unchecked Sendable 
 
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
+            // AVAudioPCMBuffer / AVAudioTime are not Sendable. Extract the time as a
+            // primitive and deliver the buffer on this realtime callback thread only —
+            // do not hop actors while still holding the buffer.
             let seconds = Double(time.sampleTime) / max(time.sampleRate, 1)
-            self?.sink?.receiveAudioBuffer(buffer, time: seconds)
+            guard let sink = self?.sink else { return }
+            sink.receiveAudioBuffer(buffer, time: seconds)
         }
 
         engine.prepare()

@@ -31,22 +31,28 @@ final class WatchSessionModel: NSObject, WCSessionDelegate {
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: Error?
     ) {
+        // Extract Sendable values on the delegate thread before hopping actors.
+        let isReachable = session.isReachable
+        let statusText = activationState == .activated ? "Connected to iPhone" : "Connecting…"
+        _ = error
         Task { @MainActor in
-            self.isReachable = session.isReachable
-            self.statusText = activationState == .activated ? "Connected to iPhone" : "Connecting…"
-            _ = error
+            self.isReachable = isReachable
+            self.statusText = statusText
         }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let isReachable = session.isReachable
         Task { @MainActor in
-            self.isReachable = session.isReachable
+            self.isReachable = isReachable
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        _ = session
+        guard let event = CoachingEvent.fromWatchConnectivityPayload(message) else { return }
         Task { @MainActor in
-            self.handle(message)
+            self.handle(event)
         }
     }
 
@@ -55,35 +61,25 @@ final class WatchSessionModel: NSObject, WCSessionDelegate {
         didReceiveMessage message: [String: Any],
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
+        _ = session
+        let event = CoachingEvent.fromWatchConnectivityPayload(message)
+        // Reply on the delegate thread; do not send the non-Sendable closure across actors.
+        replyHandler(["ok": true])
+        guard let event else { return }
         Task { @MainActor in
-            self.handle(message)
-            replyHandler(["ok": true])
+            self.handle(event)
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        _ = session
+        guard let event = CoachingEvent.fromWatchConnectivityPayload(applicationContext) else { return }
         Task { @MainActor in
-            self.handle(applicationContext)
+            self.handle(event)
         }
     }
 
-    private func handle(_ message: [String: Any]) {
-        guard
-            let idString = message["id"] as? String,
-            let id = UUID(uuidString: idString),
-            let typeRaw = message["type"] as? String,
-            let type = CoachingEventType(rawValue: typeRaw),
-            let timestamp = message["timestamp"] as? TimeInterval
-        else {
-            return
-        }
-
-        let event = CoachingEvent(
-            id: id,
-            type: type,
-            timestamp: timestamp,
-            message: message["message"] as? String
-        )
+    private func handle(_ event: CoachingEvent) {
         lastEvent = event
         statusText = event.type.title
         playHaptic(for: event.type)
