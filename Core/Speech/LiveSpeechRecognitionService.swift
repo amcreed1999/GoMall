@@ -75,19 +75,26 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
 
         try await analyzer.start(inputSequence: stream)
 
+        // Bind result sequences before creating Tasks so we do not capture the
+        // non-Sendable SpeechTranscriber / SpeechDetector instances across isolation.
+        let transcriptionResults = transcriber.results
+        let detectorResults = detector.results
+
         resultsTask = Task { [weak self] in
             guard let self else { return }
             do {
-                for try await result in transcriber.results {
+                for try await result in transcriptionResults {
+                    // Materialize Sendable values before yielding across the stream.
                     let text = String(result.text.characters)
                     let start = result.range.start.seconds
                     let end = result.range.end.seconds
+                    let isFinal = result.isFinal
                     let update = TranscriptUpdate(
                         segmentID: Self.segmentID(start: start),
                         text: text,
                         startTime: start,
                         endTime: end,
-                        isFinal: result.isFinal,
+                        isFinal: isFinal,
                         speaker: .unknown
                     )
                     self.continuation.yield(update)
@@ -100,7 +107,7 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
         detectorTask = Task { [weak self] in
             guard let self else { return }
             do {
-                for try await result in detector.results {
+                for try await result in detectorResults {
                     _ = result
                     _ = self
                 }

@@ -127,7 +127,10 @@ public final class LiveSessionController {
     private func listenForSpeech() {
         speechTask = Task { [weak self] in
             guard let self else { return }
-            for await update in speech.updates {
+            // Capture the Sendable AsyncStream before iterating so we do not
+            // repeatedly touch actor-isolated properties across suspensions.
+            let updates = self.speech.updates
+            for await update in updates {
                 await self.handle(update)
             }
         }
@@ -137,7 +140,8 @@ public final class LiveSessionController {
         clockTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
-                await self?.tick()
+                guard let self else { return }
+                await self.tick()
             }
         }
     }
