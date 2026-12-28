@@ -20,6 +20,9 @@ let package = Package(
             path: ".",
             exclude: [
                 "README.md",
+                "SECURITY.md",
+                "CONTRIBUTING.md",
+                "LICENSE",
                 "Project.swift",
                 "Tuist.swift",
                 "ConversationCoach",
