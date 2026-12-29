@@ -8,6 +8,7 @@ struct ConversationCoachWatchApp: App {
         WindowGroup {
             WatchHomeView()
                 .environment(model)
+                .tint(GoMallTheme.apricot)
         }
     }
 }

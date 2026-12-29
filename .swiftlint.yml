@@ -18,6 +18,7 @@ included:
   - ConversationCoach
   - ConversationCoachCore
   - Core
+  - Design
   - Features
   - Models
   - WatchApp

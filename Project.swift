@@ -60,6 +60,7 @@ let project = Project(
             sources: [
                 "ConversationCoach/**/*.swift",
                 "Features/**/*.swift",
+                "Design/**/*.swift",
                 "Core/Audio/**/*.swift",
                 "Core/Speech/**/*.swift",
                 "Core/Persistence/**/*.swift",
@@ -98,6 +99,7 @@ let project = Project(
             ),
             sources: [
                 "WatchApp/**/*.swift",
+                "Design/**/*.swift",
             ],
             resources: [
                 "WatchApp/Resources/**",

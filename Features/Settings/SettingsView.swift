@@ -18,6 +18,7 @@ struct SettingsView: View {
                 }
                 .accessibilityLabel("Maximum words per minute")
                 .accessibilityValue("\(Int(model.settings.thresholds.maxWordsPerMinute))")
+                .listRowBackground(GoMallTheme.surface)
 
                 Stepper(
                     value: $model.settings.thresholds.paceViolationSeconds,
@@ -29,6 +30,7 @@ struct SettingsView: View {
                         value: "\(Int(model.settings.thresholds.paceViolationSeconds))s"
                     )
                 }
+                .listRowBackground(GoMallTheme.surface)
             }
 
             Section("Turns") {
@@ -42,6 +44,7 @@ struct SettingsView: View {
                         value: "\(Int(model.settings.thresholds.maxSpeakingDurationSeconds))s"
                     )
                 }
+                .listRowBackground(GoMallTheme.surface)
 
                 Stepper(
                     value: $model.settings.thresholds.silenceResetSeconds,
@@ -53,6 +56,7 @@ struct SettingsView: View {
                         value: String(format: "%.1fs", model.settings.thresholds.silenceResetSeconds)
                     )
                 }
+                .listRowBackground(GoMallTheme.surface)
             }
 
             Section("Feedback") {
@@ -66,20 +70,31 @@ struct SettingsView: View {
                         value: "\(Int(model.settings.thresholds.feedbackCooldownSeconds))s"
                     )
                 }
+                .listRowBackground(GoMallTheme.surface)
 
                 Toggle("Watch feedback", isOn: $model.settings.watchFeedbackEnabled)
                     .accessibilityHint("When the Watch is unreachable, the iPhone plays a fallback haptic")
+                    .listRowBackground(GoMallTheme.surface)
             }
 
             Section("Retention") {
                 Toggle("Keep transcripts", isOn: $model.settings.transcriptRetentionEnabled)
+                    .listRowBackground(GoMallTheme.surface)
                 Toggle("Keep raw audio", isOn: $model.settings.rawAudioRetentionEnabled)
+                    .listRowBackground(GoMallTheme.surface)
                 Text("Raw audio retention is off by default. This MVP does not write microphone audio to disk.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(GoMallTheme.inkMuted)
+                    .listRowBackground(GoMallTheme.surface)
             }
         }
+        .fontDesign(.rounded)
+        .scrollContentBackground(.hidden)
+        .background(GoMallTheme.canvas.ignoresSafeArea())
+        .tint(GoMallTheme.apricotDeep)
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbarBackground(GoMallTheme.canvas, for: .navigationBar)
         .onChange(of: model.settings) {
             Task { await model.saveSettings() }
         }
