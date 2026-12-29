@@ -6,32 +6,76 @@ import UIKit
 
 struct SessionReportView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: CoachingSession
     @State private var copiedMessage: String?
 
     var body: some View {
-        List {
-            Section("Metrics") {
-                LabeledContent("Scope", value: session.metrics.scopeLabel)
-                LabeledContent("Average pace", value: wpm(session.metrics.averageWPM))
-                LabeledContent("Peak pace", value: wpm(session.metrics.peakWPM))
-                LabeledContent("Longest turn", value: "\(Int(session.metrics.longestTurnSeconds.rounded()))s")
-            }
-            .accessibilityElement(children: .contain)
-
-            if session.metrics.isConversationWide {
-                Section {
-                    Text("These figures describe the conversation as a whole because speech was not attributed to a single speaker.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: GoMallTheme.spaceXL) {
+                header
+                metricsBlock
+                if session.metrics.isConversationWide {
+                    Text(
+                        "These figures describe the conversation as a whole because speech was not attributed to a single speaker."
+                    )
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .goMallMuted()
                 }
+                eventsBlock
+                transcriptBlock
+                exportBlock
             }
+            .padding(.horizontal, GoMallTheme.spaceL)
+            .padding(.vertical, GoMallTheme.spaceM)
+        }
+        .goMallScreen()
+        .navigationTitle("Session report")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(GoMallTheme.canvas, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
+    }
 
-            Section("Feedback events") {
-                if session.events.isEmpty {
-                    Text("No coaching events")
-                        .foregroundStyle(.secondary)
-                } else {
+    private var header: some View {
+        HStack(spacing: GoMallTheme.spaceM) {
+            SpeechBubbleMark(size: 52)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.title3.weight(.semibold))
+                Text("A calm look back at this conversation.")
+                    .font(.footnote)
+                    .goMallMuted()
+            }
+        }
+    }
+
+    private var metricsBlock: some View {
+        VStack(alignment: .leading, spacing: GoMallTheme.spaceS) {
+            GoMallSectionLabel(title: "Metrics")
+            metricRow("Scope", session.metrics.scopeLabel)
+            GoMallHairline()
+            metricRow("Average pace", wpm(session.metrics.averageWPM))
+            GoMallHairline()
+            metricRow("Peak pace", wpm(session.metrics.peakWPM))
+            GoMallHairline()
+            metricRow("Longest turn", "\(Int(session.metrics.longestTurnSeconds.rounded()))s")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var eventsBlock: some View {
+        VStack(alignment: .leading, spacing: GoMallTheme.spaceS) {
+            GoMallSectionLabel(title: "Feedback events")
+            if session.events.isEmpty {
+                Text("No coaching events")
+                    .font(.body)
+                    .goMallMuted()
+            } else {
+                VStack(alignment: .leading, spacing: GoMallTheme.spaceM) {
                     ForEach(session.events) { event in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(event.type.title)
@@ -40,68 +84,104 @@ struct SessionReportView: View {
                                 .font(.subheadline)
                             Text(formatDuration(event.timestamp))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .goMallMuted()
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
             }
+        }
+    }
 
-            Section("Transcript") {
-                Text(session.transcriptText.isEmpty ? "No transcript" : session.transcriptText)
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .accessibilityLabel("Session transcript")
+    private var transcriptBlock: some View {
+        VStack(alignment: .leading, spacing: GoMallTheme.spaceS) {
+            GoMallSectionLabel(title: "Transcript")
+            Text(session.transcriptText.isEmpty ? "No transcript" : session.transcriptText)
+                .font(.body)
+                .textSelection(.enabled)
+                .padding(GoMallTheme.spaceM)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GoMallTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .accessibilityLabel("Session transcript")
+        }
+    }
+
+    private var exportBlock: some View {
+        VStack(alignment: .leading, spacing: GoMallTheme.spaceS) {
+            GoMallSectionLabel(title: "Export")
+
+            exportButton("Copy transcript") {
+                copy(session.transcriptText, confirmation: "Transcript copied")
+            }
+            .accessibilityHint("Copies the transcript as plain text")
+
+            exportButton("Copy Markdown") {
+                copy(TranscriptExporter.export(session: session, format: .markdown), confirmation: "Markdown copied")
             }
 
-            Section("Export") {
-                Button("Copy transcript") {
-                    copy(session.transcriptText, confirmation: "Transcript copied")
-                }
-                .accessibilityHint("Copies the transcript as plain text")
+            exportButton("Copy with AI coaching prompt") {
+                copy(
+                    TranscriptExporter.copyWithAICoachingPrompt(session: session),
+                    confirmation: "Transcript and prompt copied"
+                )
+            }
+            .accessibilityHint("Copies the AI coaching prompt followed by this transcript")
 
-                Button("Copy Markdown") {
-                    copy(TranscriptExporter.export(session: session, format: .markdown), confirmation: "Markdown copied")
-                }
+            ShareLink(
+                item: TranscriptExporter.export(session: session, format: .plainText),
+                subject: Text("GoMall transcript"),
+                message: Text("Conversation transcript")
+            ) {
+                exportLabel("Share plain text")
+            }
+            .buttonStyle(GoMallPressStyle())
 
-                Button("Copy with AI coaching prompt") {
-                    copy(
-                        TranscriptExporter.copyWithAICoachingPrompt(session: session),
-                        confirmation: "Transcript and prompt copied"
-                    )
-                }
-                .accessibilityHint("Copies the AI coaching prompt followed by this transcript")
+            ShareLink(
+                item: TranscriptExporter.export(session: session, format: .markdown),
+                subject: Text("GoMall transcript"),
+                message: Text("Conversation transcript")
+            ) {
+                exportLabel("Share Markdown")
+            }
+            .buttonStyle(GoMallPressStyle())
 
-                ShareLink(
-                    item: TranscriptExporter.export(session: session, format: .plainText),
-                    subject: Text("GoMall transcript"),
-                    message: Text("Conversation transcript")
-                ) {
-                    Text("Share plain text")
-                }
-
-                ShareLink(
-                    item: TranscriptExporter.export(session: session, format: .markdown),
-                    subject: Text("GoMall transcript"),
-                    message: Text("Conversation transcript")
-                ) {
-                    Text("Share Markdown")
-                }
-
-                if let copiedMessage {
-                    Text(copiedMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
+            if let copiedMessage {
+                Text(copiedMessage)
+                    .font(.footnote)
+                    .goMallMuted()
+                    .transition(.opacity)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .navigationTitle("Session report")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { dismiss() }
-            }
+        .animation(GoMallMotion.settle(reduceMotion: reduceMotion), value: copiedMessage)
+    }
+
+    private func metricRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.body)
+            Spacer()
+            Text(value)
+                .font(.body.monospacedDigit())
+                .foregroundStyle(GoMallTheme.inkMuted)
         }
+        .padding(.vertical, 6)
+    }
+
+    private func exportButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            exportLabel(title)
+        }
+        .buttonStyle(GoMallPressStyle())
+    }
+
+    private func exportLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(GoMallTheme.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 12)
+            .frame(minHeight: 44)
     }
 
     private func copy(_ text: String, confirmation: String) {

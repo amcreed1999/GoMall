@@ -28,6 +28,8 @@ let package = Package(
                 "ConversationCoach",
                 "Features",
                 "WatchApp",
+                "Design",
+                ".impeccable.md",
                 "Core/Audio",
                 "Core/Speech",
                 "Core/Persistence",

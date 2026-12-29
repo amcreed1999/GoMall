@@ -8,6 +8,7 @@ struct ConversationCoachApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .tint(GoMallTheme.ink)
         }
     }
 }

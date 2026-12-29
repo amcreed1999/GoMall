@@ -28,6 +28,10 @@ struct RootView: View {
                 Label("Settings", systemImage: "gearshape")
             }
         }
+        .fontDesign(.rounded)
+        .tint(GoMallTheme.apricotDeep)
+        .toolbarBackground(GoMallTheme.canvas, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .task {
             await model.load()
         }
