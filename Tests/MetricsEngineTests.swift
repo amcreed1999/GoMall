@@ -165,6 +165,38 @@ struct MetricsEngineTests {
         #expect(metrics.isConversationWide == false)
         #expect(metrics.scopeLabel == "You")
     }
+
+    @Test("Other-speaker words are excluded once any speech is attributed")
+    func otherSpeakerSpeechIsExcludedFromUserMetrics() {
+        var engine = MetricsEngine()
+        engine.ingest(update(id: 1, words: 30, start: 0, end: 10, speaker: .user))
+        engine.ingest(update(id: 2, words: 30, start: 10, end: 20, speaker: .other))
+        engine.advance(to: 20)
+
+        let metrics = engine.snapshot()
+        #expect(metrics.isConversationWide == false)
+        #expect(metrics.totalWords == 30)
+        #expect(abs(metrics.totalSpeakingSeconds - 10) < 0.001)
+        #expect(abs(metrics.averageWPM - 180) < 0.001)
+    }
+
+    @Test("Other-speaker speech ends the user's turn even after a short gap")
+    func otherSpeakerSpeechResetsUserTurn() {
+        var engine = MetricsEngine()
+        engine.ingest(update(id: 1, words: 20, start: 0, end: 8, speaker: .user))
+        engine.ingest(update(id: 2, words: 6, start: 8.2, end: 9.4, speaker: .other))
+        engine.advance(to: 9.4)
+
+        let duringOther = engine.snapshot()
+        #expect(duringOther.currentTurnDuration == 0)
+        #expect(duringOther.isSpeaking == false)
+        #expect(abs(duringOther.longestTurnSeconds - 8) < 0.001)
+
+        engine.ingest(update(id: 3, words: 10, start: 9.6, end: 12, speaker: .user))
+        engine.advance(to: 12)
+        #expect(abs(engine.snapshot().currentTurnDuration - 2.4) < 0.001)
+        #expect(abs(engine.snapshot().longestTurnSeconds - 8) < 0.001)
+    }
 }
 
 private func update(

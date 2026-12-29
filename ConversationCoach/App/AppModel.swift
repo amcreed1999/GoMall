@@ -10,16 +10,22 @@ final class AppModel {
     var selectedSession: CoachingSession?
     var isShowingLiveSession = false
     var loadError: String?
+    var hasVoiceProfile = false
+    var isEnrollingVoice = false
+    var voiceEnrollmentError: String?
 
     let store: SessionPersisting
     let liveSession: LiveSessionController
+    private let voiceProfiles: VoiceProfileStore
+    private let voiceEnrollment: VoiceEnrollmentService
 
     init(
         store: SessionPersisting? = nil,
         audio: AudioCapturing = LiveAudioCaptureService(),
         speech: SpeechRecognizing = LiveSpeechRecognitionService(),
         watch: WatchConnecting = PhoneWatchConnectivityService(),
-        haptics: HapticPlaying = PhoneHapticPlayer()
+        haptics: HapticPlaying = PhoneHapticPlayer(),
+        voiceProfiles: VoiceProfileStore = .shared
     ) {
         let resolvedStore: SessionPersisting
         if let store {
@@ -31,6 +37,9 @@ final class AppModel {
         }
 
         self.store = resolvedStore
+        self.voiceProfiles = voiceProfiles
+        self.voiceEnrollment = VoiceEnrollmentService(store: voiceProfiles)
+        self.hasVoiceProfile = voiceProfiles.hasProfile
         self.liveSession = LiveSessionController(
             audio: audio,
             speech: speech,
@@ -41,6 +50,8 @@ final class AppModel {
     }
 
     func load() async {
+        liveSession.activateWatchConnectivity()
+        hasVoiceProfile = voiceProfiles.hasProfile
         do {
             settings = try await store.loadSettings()
             liveSession.settings = settings
@@ -67,6 +78,29 @@ final class AppModel {
     func saveSettings() async {
         liveSession.settings = settings
         try? await store.saveSettings(settings)
+    }
+
+    func enrollVoice() async {
+        guard !isEnrollingVoice else { return }
+        isEnrollingVoice = true
+        voiceEnrollmentError = nil
+        do {
+            try await voiceEnrollment.enroll()
+            hasVoiceProfile = voiceProfiles.hasProfile
+        } catch {
+            voiceEnrollmentError = error.localizedDescription
+        }
+        isEnrollingVoice = false
+    }
+
+    func deleteVoiceProfile() {
+        do {
+            try voiceProfiles.delete()
+            hasVoiceProfile = false
+            voiceEnrollmentError = nil
+        } catch {
+            voiceEnrollmentError = error.localizedDescription
+        }
     }
 
     var recentSessions: [CoachingSession] {

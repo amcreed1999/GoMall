@@ -41,6 +41,7 @@ let package = Package(
                 "Core/Metrics",
                 "Core/Coaching",
                 "Core/Export",
+                "Core/Speaker",
             ]
         ),
         .testTarget(

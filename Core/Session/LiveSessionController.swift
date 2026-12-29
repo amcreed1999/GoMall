@@ -8,6 +8,7 @@ import Observation
 public final class LiveSessionController {
     public private(set) var session: CoachingSession
     public private(set) var metrics: SessionMetrics = .empty
+    public private(set) var displayWPM: Double?
     public private(set) var liveTranscript: String = ""
     public private(set) var watchState: WatchConnectionState = .unavailable
     public private(set) var lastErrorMessage: String?
@@ -26,6 +27,10 @@ public final class LiveSessionController {
     private var pausedAccumulated: TimeInterval = 0
     private var pauseBegan: TimeInterval?
     private var segmentsByID: [UUID: TranscriptSegment] = [:]
+    private let audioSink: SpeechRecognitionAudioSink
+    private let speakerAttributor: LiveSpeakerAttributor
+    private var pendingAttribution: [UUID: TranscriptUpdate] = [:]
+    private var attributionTask: Task<Void, Never>?
 
     public init(
         audio: AudioCapturing,
@@ -44,12 +49,20 @@ public final class LiveSessionController {
         self.session = CoachingSession(thresholds: settings.thresholds)
         self.metricsEngine = MetricsEngine(thresholds: settings.thresholds)
         self.coachingEngine = CoachingEngine(thresholds: settings.thresholds)
+        let audioSink = SpeechRecognitionAudioSink(speech: speech)
+        self.audioSink = audioSink
+        self.speakerAttributor = LiveSpeakerAttributor(speech: speech)
+        audio.sink = audioSink
+    }
+
+    public func activateWatchConnectivity() {
+        watch.activate()
+        watchState = watch.connectionState
     }
 
     public func start() async {
         lastErrorMessage = nil
-        watch.activate()
-        watchState = watch.connectionState
+        activateWatchConnectivity()
 
         session = CoachingSession(
             startedAt: Date(),
@@ -58,9 +71,15 @@ public final class LiveSessionController {
         )
         metricsEngine.reset(thresholds: settings.thresholds)
         coachingEngine.reset(thresholds: settings.thresholds)
+        attributionTask?.cancel()
+        attributionTask = nil
+        pendingAttribution = [:]
+        speakerAttributor.reset()
+        metricsEngine.userSpeechOnly = speakerAttributor.isEnabled
+        metrics = metricsEngine.snapshot()
         segmentsByID = [:]
         liveTranscript = ""
-        metrics = .empty
+        displayWPM = nil
         pausedAccumulated = 0
         pauseBegan = nil
         startedAtUptime = ProcessInfo.processInfo.systemUptime
@@ -72,9 +91,12 @@ public final class LiveSessionController {
         } catch {
             lastErrorMessage = error.localizedDescription
             session.status = .idle
+            audio.stop()
+            await speech.stop()
             return
         }
 
+        startedAtUptime = ProcessInfo.processInfo.systemUptime
         listenForSpeech()
         startClock()
     }
@@ -102,9 +124,10 @@ public final class LiveSessionController {
 
     public func end() async {
         clockTask?.cancel()
-        speechTask?.cancel()
         clockTask = nil
-        speechTask = nil
+        await attributionTask?.value
+        attributionTask = nil
+        pendingAttribution = [:]
         audio.stop()
         await speech.stop()
 
@@ -114,6 +137,7 @@ public final class LiveSessionController {
         session.events = coachingEngine.allEvents
         session.segments = orderedSegments()
         metrics = session.metrics
+        displayWPM = session.metrics.currentWPM
 
         if settings.transcriptRetentionEnabled {
             try? await store.save(session)
@@ -125,6 +149,8 @@ public final class LiveSessionController {
     }
 
     private func listenForSpeech() {
+        // Cancelling this consumer would permanently end the shared updates stream.
+        guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
             guard let self else { return }
             // Capture the Sendable AsyncStream before iterating so we do not
@@ -148,12 +174,40 @@ public final class LiveSessionController {
 
     private func handle(_ update: TranscriptUpdate) async {
         guard session.status == .running else { return }
+        var update = update
+        update.speaker = speakerAttributor.cachedSpeaker(for: update.segmentID)
         metricsEngine.ingest(update)
         segmentsByID[update.segmentID] = update.segment
-        liveTranscript = orderedSegments()
-            .map(\.text)
-            .joined(separator: " ")
+        liveTranscript = labeledTranscript()
+        pendingAttribution[update.segmentID] = update
+        attributePendingSpeakers()
         await evaluateCoaching()
+    }
+
+    /// Label speakers off the transcript path so feature extraction cannot stall transcription.
+    private func attributePendingSpeakers() {
+        guard attributionTask == nil, speakerAttributor.isEnabled else {
+            if !speakerAttributor.isEnabled { pendingAttribution = [:] }
+            return
+        }
+        let sessionID = session.id
+        attributionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.session.id == sessionID { self.attributionTask = nil } }
+            while let next = self.pendingAttribution.values.min(by: { $0.startTime < $1.startTime }) {
+                self.pendingAttribution[next.segmentID] = nil
+                let speaker = await self.speakerAttributor.speaker(for: next)
+                guard self.session.id == sessionID, self.session.status != .ended else { return }
+                guard var segment = self.segmentsByID[next.segmentID], segment.speaker != speaker else { continue }
+                segment.speaker = speaker
+                self.segmentsByID[segment.id] = segment
+                self.metricsEngine.ingest(segment.update)
+                self.liveTranscript = self.labeledTranscript()
+                if self.session.status == .running {
+                    await self.evaluateCoaching()
+                }
+            }
+        }
     }
 
     private func tick() async {
@@ -162,6 +216,7 @@ public final class LiveSessionController {
         metricsEngine.advance(to: elapsed)
         watchState = watch.connectionState
         await evaluateCoaching()
+        smoothDisplayedPace()
     }
 
     private func evaluateCoaching() async {
@@ -190,6 +245,18 @@ public final class LiveSessionController {
         session.events = coachingEngine.allEvents
     }
 
+    private func smoothDisplayedPace() {
+        guard let wpm = metrics.currentWPM else {
+            displayWPM = nil
+            return
+        }
+        if let displayWPM {
+            self.displayWPM = (displayWPM * 0.7) + (wpm * 0.3)
+        } else {
+            displayWPM = wpm
+        }
+    }
+
     private func currentElapsed() -> TimeInterval {
         let now = ProcessInfo.processInfo.systemUptime
         let paused = pauseBegan.map { now - $0 } ?? 0
@@ -198,5 +265,19 @@ public final class LiveSessionController {
 
     private func orderedSegments() -> [TranscriptSegment] {
         segmentsByID.values.sorted { $0.startTime < $1.startTime }
+    }
+
+    private func labeledTranscript() -> String {
+        let segments = orderedSegments().filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let attributed = segments.contains { $0.speaker.isAttributed }
+        return segments.map { segment in
+            if attributed {
+                return "\(segment.speaker.displayName): \(segment.text)"
+            }
+            return segment.text
+        }
+        .joined(separator: "\n")
     }
 }

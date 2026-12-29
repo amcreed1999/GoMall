@@ -21,6 +21,10 @@ struct SessionReportView: View {
                     )
                         .font(.footnote)
                         .goMallMuted()
+                } else {
+                    Text("These figures describe your speech. Other speakers are labeled in the transcript.")
+                        .font(.footnote)
+                        .goMallMuted()
                 }
                 eventsBlock
                 transcriptBlock
@@ -96,7 +100,7 @@ struct SessionReportView: View {
     private var transcriptBlock: some View {
         VStack(alignment: .leading, spacing: GoMallTheme.spaceS) {
             GoMallSectionLabel(title: "Transcript")
-            Text(session.transcriptText.isEmpty ? "No transcript" : session.transcriptText)
+            Text(labeledTranscript)
                 .font(.body)
                 .textSelection(.enabled)
                 .padding(GoMallTheme.spaceM)
@@ -198,5 +202,19 @@ struct SessionReportView: View {
     private func formatDuration(_ time: TimeInterval) -> String {
         let total = max(0, Int(time.rounded(.down)))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private var labeledTranscript: String {
+        let finals = session.segments.filter(\.isFinal).filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if finals.isEmpty {
+            return session.transcriptText.isEmpty ? "No transcript" : session.transcriptText
+        }
+        let attributed = finals.contains { $0.speaker.isAttributed }
+        return finals.map { segment in
+            attributed ? "\(segment.speaker.displayName): \(segment.text)" : segment.text
+        }
+        .joined(separator: "\n")
     }
 }

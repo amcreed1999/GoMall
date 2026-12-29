@@ -11,83 +11,89 @@ struct LiveSessionView: View {
         let listening = live.session.status == .running
 
         NavigationStack {
-            VStack(alignment: .leading, spacing: GoMallTheme.spaceL) {
-                listeningStage(listening: listening, paused: paused)
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                VStack(alignment: .leading, spacing: GoMallTheme.spaceL) {
+                    listeningStage(listening: listening, paused: paused)
 
-                metricBlock(
-                    title: "Elapsed",
-                    value: formatDuration(live.elapsedSeconds),
-                    accessibility: "Elapsed time \(formatDuration(live.elapsedSeconds))"
-                )
+                    metricBlock(
+                        title: "Elapsed",
+                        value: formatDuration(live.elapsedSeconds),
+                        accessibility: "Elapsed time \(formatDuration(live.elapsedSeconds))"
+                    )
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: GoMallTheme.spaceL) {
-                        paceMetric(live)
-                        turnMetric(live)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: GoMallTheme.spaceL) {
+                            paceMetric(live)
+                            turnMetric(live)
+                        }
+                        VStack(alignment: .leading, spacing: GoMallTheme.spaceM) {
+                            paceMetric(live)
+                            turnMetric(live)
+                        }
                     }
-                    VStack(alignment: .leading, spacing: GoMallTheme.spaceM) {
-                        paceMetric(live)
-                        turnMetric(live)
-                    }
-                }
 
-                Label(live.watchState.displayName, systemImage: watchSymbol(live.watchState))
-                    .font(.body)
-                    .foregroundStyle(GoMallTheme.inkMuted)
-                    .accessibilityLabel("Watch connection")
-                    .accessibilityValue(live.watchState.displayName)
+                    Label(live.watchState.displayName, systemImage: watchSymbol(live.watchState))
+                        .font(.body)
+                        .foregroundStyle(GoMallTheme.inkMuted)
+                        .accessibilityLabel("Watch connection")
+                        .accessibilityValue(live.watchState.displayName)
 
-                if live.metrics.isConversationWide {
-                    Text("Pace and turn length are conversation-wide until a speaker is identified.")
+                    if live.metrics.isConversationWide {
+                        Text(
+                            model.hasVoiceProfile
+                                ? "Pace and turn length stay conversation-wide until your speech is identified."
+                                : "Pace and turn length are conversation-wide until a speaker is identified. Enroll your voice in Settings."
+                        )
                         .font(.footnote)
                         .goMallMuted()
-                }
+                    }
 
-                if let error = live.lastErrorMessage {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(GoMallTheme.danger)
-                        .accessibilityLabel("Session error")
-                        .accessibilityValue(error)
-                }
+                    if let error = live.lastErrorMessage {
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(GoMallTheme.danger)
+                            .accessibilityLabel("Session error")
+                            .accessibilityValue(error)
+                    }
 
-                transcriptWell(live.liveTranscript)
+                    transcriptWell(live.liveTranscript)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
 
-                HStack(spacing: 12) {
-                    if paused {
-                        GoMallPrimaryButton(
-                            title: "Resume",
-                            accessibilityHintText: "Resumes listening"
-                        ) {
-                            Task { await live.resume() }
+                    HStack(spacing: 12) {
+                        if paused {
+                            GoMallPrimaryButton(
+                                title: "Resume",
+                                accessibilityHintText: "Resumes listening"
+                            ) {
+                                Task { await live.resume() }
+                            }
+                        } else {
+                            GoMallSecondaryButton(
+                                title: "Pause",
+                                accessibilityHintText: "Pauses listening"
+                            ) {
+                                live.pause()
+                            }
                         }
-                    } else {
+
                         GoMallSecondaryButton(
-                            title: "Pause",
-                            accessibilityHintText: "Pauses listening"
+                            title: "End",
+                            role: .destructive,
+                            accessibilityHintText: "Ends the session and opens the report"
                         ) {
-                            live.pause()
+                            Task { await model.endSession() }
                         }
                     }
-
-                    GoMallSecondaryButton(
-                        title: "End",
-                        role: .destructive,
-                        accessibilityHintText: "Ends the session and opens the report"
-                    ) {
-                        Task { await model.endSession() }
-                    }
                 }
+                .padding(GoMallTheme.spaceL)
             }
-            .padding(GoMallTheme.spaceL)
             .goMallScreen()
             .navigationTitle("Live session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(GoMallTheme.canvas, for: .navigationBar)
             .animation(GoMallMotion.settle(reduceMotion: reduceMotion), value: live.session.status)
-            .animation(GoMallMotion.settle(reduceMotion: reduceMotion), value: live.metrics.currentWPM)
+            .animation(GoMallMotion.settle(reduceMotion: reduceMotion), value: live.displayWPM)
         }
     }
 
@@ -153,8 +159,8 @@ struct LiveSessionView: View {
     private func paceMetric(_ live: LiveSessionController) -> some View {
         metricBlock(
             title: "\(live.metrics.scopeLabel) pace",
-            value: live.metrics.currentWPM.map { "\(Int($0.rounded())) WPM" } ?? "Listening…",
-            accessibility: paceAccessibility(live.metrics),
+            value: live.displayWPM.map { "\(Int($0.rounded())) WPM" } ?? "Listening…",
+            accessibility: paceAccessibility(live),
             emphasis: paceIsHigh(live)
         )
     }
@@ -169,7 +175,7 @@ struct LiveSessionView: View {
     }
 
     private func paceIsHigh(_ live: LiveSessionController) -> Bool {
-        guard let wpm = live.metrics.currentWPM else { return false }
+        guard let wpm = live.displayWPM else { return false }
         return wpm > live.settings.thresholds.maxWordsPerMinute
     }
 
@@ -177,11 +183,11 @@ struct LiveSessionView: View {
         live.metrics.currentTurnDuration > live.settings.thresholds.maxSpeakingDurationSeconds
     }
 
-    private func paceAccessibility(_ metrics: SessionMetrics) -> String {
-        if let wpm = metrics.currentWPM {
-            return "\(metrics.scopeLabel) pace \(Int(wpm.rounded())) words per minute"
+    private func paceAccessibility(_ live: LiveSessionController) -> String {
+        if let wpm = live.displayWPM {
+            return "\(live.metrics.scopeLabel) pace \(Int(wpm.rounded())) words per minute"
         }
-        return "\(metrics.scopeLabel) pace not yet available"
+        return "\(live.metrics.scopeLabel) pace not yet available"
     }
 
     private func watchSymbol(_ state: WatchConnectionState) -> String {

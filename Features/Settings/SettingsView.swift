@@ -77,6 +77,52 @@ struct SettingsView: View {
                     .listRowBackground(GoMallTheme.surface)
             }
 
+            Section("Voice") {
+                LabeledContent(
+                    "Voice profile",
+                    value: model.hasVoiceProfile ? "Enrolled" : "Not enrolled"
+                )
+                .accessibilityLabel("Voice profile")
+                .accessibilityValue(model.hasVoiceProfile ? "Enrolled" : "Not enrolled")
+                .listRowBackground(GoMallTheme.surface)
+
+                Button(model.hasVoiceProfile ? "Replace voice profile" : "Enroll my voice") {
+                    Task { await model.enrollVoice() }
+                }
+                .disabled(model.isEnrollingVoice || model.isShowingLiveSession)
+                .accessibilityHint("Records about 8 seconds of your speech and stores only an on-device embedding")
+                .listRowBackground(GoMallTheme.surface)
+
+                if model.hasVoiceProfile {
+                    Button("Delete voice profile", role: .destructive) {
+                        model.deleteVoiceProfile()
+                    }
+                    .disabled(model.isEnrollingVoice)
+                    .listRowBackground(GoMallTheme.surface)
+                }
+
+                if model.isEnrollingVoice {
+                    Text("Keep speaking for about 8 seconds. Enrollment audio is discarded after the profile is saved.")
+                        .font(.footnote)
+                        .foregroundStyle(GoMallTheme.inkMuted)
+                        .listRowBackground(GoMallTheme.surface)
+                } else {
+                    Text("Enroll your voice so GoMall can label You and Other speaker, then coach your pace and turns.")
+                        .font(.footnote)
+                        .foregroundStyle(GoMallTheme.inkMuted)
+                        .listRowBackground(GoMallTheme.surface)
+                }
+
+                if let error = model.voiceEnrollmentError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(GoMallTheme.danger)
+                        .accessibilityLabel("Voice enrollment error")
+                        .accessibilityValue(error)
+                        .listRowBackground(GoMallTheme.surface)
+                }
+            }
+
             Section("Retention") {
                 Toggle("Keep transcripts", isOn: $model.settings.transcriptRetentionEnabled)
                     .listRowBackground(GoMallTheme.surface)

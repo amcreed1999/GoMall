@@ -60,7 +60,7 @@ struct HomeView: View {
             GoMallSectionLabel(title: "Average pace")
 
             HStack(alignment: .firstTextBaseline) {
-                Text("Conversation-wide average")
+                Text(model.hasVoiceProfile ? "Your average pace" : "Conversation-wide average")
                     .font(.body)
                 Spacer(minLength: GoMallTheme.spaceS)
                 Text(paceText(model.averagePace))
@@ -68,12 +68,16 @@ struct HomeView: View {
                     .contentTransition(reduceMotion ? .opacity : .numericText())
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Conversation-wide average pace")
+            .accessibilityLabel(model.hasVoiceProfile ? "Your average pace" : "Conversation-wide average pace")
             .accessibilityValue(paceText(model.averagePace))
 
-            Text("Unattributed speech is reported as conversation-wide, not as a personal score.")
-                .font(.footnote)
-                .goMallMuted()
+            Text(
+                model.hasVoiceProfile
+                    ? "After enrollment, pace and turns describe your speech. Other speakers stay labeled in the transcript."
+                    : "Unattributed speech is reported as conversation-wide. Enroll your voice in Settings to coach your pace and turns."
+            )
+            .font(.footnote)
+            .goMallMuted()
         }
         .animation(GoMallMotion.settle(reduceMotion: reduceMotion), value: model.averagePace)
     }

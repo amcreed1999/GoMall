@@ -17,6 +17,13 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
     private var resultsTask: Task<Void, Never>?
     private var detectorTask: Task<Void, Never>?
     private var isRunning = false
+    private var analyzerFormat: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private var volatileSegmentID: UUID?
+    private var analyzerSamples: Int64 = 0
+    private var audioRing: [TimedAnalyzerBuffer] = []
+    private let ringSeconds: TimeInterval = 45
+    private let bufferLock = NSLock()
     private let locale: Locale
 
     public init(locale: Locale = .current) {
@@ -64,15 +71,29 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
             attributeOptions: [.audioTimeRange]
         )
         let detector = SpeechDetector()
-        let analyzer = SpeechAnalyzer(modules: [detector, transcriber])
+        let modules: [any SpeechModule] = [detector, transcriber]
+        guard let format = Self.int16Format(
+            from: await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
+        ) else {
+            throw SpeechRecognitionError.audioFormatUnavailable
+        }
+        let analyzer = SpeechAnalyzer(modules: modules)
 
         let (stream, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
         self.transcriber = transcriber
         self.detector = detector
         self.analyzer = analyzer
         self.inputContinuation = inputContinuation
-        self.isRunning = true
+        bufferLock.withLock {
+            self.analyzerFormat = format
+            self.converter = nil
+            self.volatileSegmentID = nil
+            self.analyzerSamples = 0
+            self.audioRing = []
+            self.isRunning = true
+        }
 
+        try await analyzer.prepareToAnalyze(in: format)
         try await analyzer.start(inputSequence: stream)
 
         // Bind result sequences before creating Tasks so we do not capture the
@@ -90,7 +111,7 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
                     let end = result.range.end.seconds
                     let isFinal = result.isFinal
                     let update = TranscriptUpdate(
-                        segmentID: Self.segmentID(start: start),
+                        segmentID: self.segmentID(isFinal: isFinal),
                         text: text,
                         startTime: start,
                         endTime: end,
@@ -100,7 +121,7 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
                     self.continuation.yield(update)
                 }
             } catch {
-                self.continuation.finish()
+                // Keep the updates stream open so a later session can still publish.
             }
         }
 
@@ -118,15 +139,31 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
     }
 
     public func appendAudioBuffer(_ buffer: Any, time: TimeInterval) async {
-        guard isRunning, let pcm = buffer as? AVAudioPCMBuffer else { return }
-        inputContinuation?.yield(AnalyzerInput(buffer: pcm))
         _ = time
+        bufferLock.withLock {
+            guard isRunning, let pcm = buffer as? AVAudioPCMBuffer else { return }
+            guard let converted = convertToAnalyzerFormat(pcm) else { return }
+            rememberAnalyzerAudio(converted)
+            inputContinuation?.yield(AnalyzerInput(buffer: converted))
+        }
+    }
+
+    public func recentPCM(from start: TimeInterval, to end: TimeInterval) -> Any? {
+        bufferLock.withLock {
+            sliceRing(from: start, to: end)
+        }
     }
 
     public func stop() async {
-        isRunning = false
-        inputContinuation?.finish()
-        inputContinuation = nil
+        bufferLock.withLock {
+            isRunning = false
+            inputContinuation?.finish()
+            inputContinuation = nil
+            analyzerFormat = nil
+            converter = nil
+            analyzerSamples = 0
+            audioRing = []
+        }
         resultsTask?.cancel()
         detectorTask?.cancel()
         resultsTask = nil
@@ -137,15 +174,151 @@ public final class LiveSpeechRecognitionService: SpeechRecognizing, @unchecked S
         analyzer = nil
         transcriber = nil
         detector = nil
+        volatileSegmentID = nil
     }
 
-    /// Volatile revisions of the same audio span share a start time, so this ID
-    /// lets MetricsEngine replace provisional word counts instead of adding them.
-    private static func segmentID(start: TimeInterval) -> UUID {
-        let startMs = abs(Int((start * 1000).rounded()))
-        let raw = String(format: "00000000-0000-4000-8000-%012d", startMs % 1_000_000_000_000)
-        return UUID(uuidString: raw) ?? UUID()
+    /// SpeechAnalyzer requires 16-bit integer PCM and does not convert input itself.
+    private static func int16Format(from format: AVAudioFormat?) -> AVAudioFormat? {
+        if let format, format.commonFormat == .pcmFormatInt16 {
+            return format
+        }
+        return AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: format?.sampleRate ?? 16_000,
+            channels: 1,
+            interleaved: false
+        )
     }
+
+    private func convertToAnalyzerFormat(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let analyzerFormat else { return nil }
+        if buffer.format == analyzerFormat {
+            return buffer
+        }
+
+        if converter?.inputFormat != buffer.format || converter?.outputFormat != analyzerFormat {
+            converter = AVAudioConverter(from: buffer.format, to: analyzerFormat)
+        }
+        guard let converter else { return nil }
+
+        let ratio = analyzerFormat.sampleRate / max(buffer.format.sampleRate, 1)
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+        guard let output = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: max(capacity, 1)) else {
+            return nil
+        }
+
+        var consumed = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, status != .error, output.frameLength > 0 else { return nil }
+        return output
+    }
+
+    /// Keep one ID for the in-flight hypothesis so revisions replace word counts
+    /// even when SpeechTranscriber jitters the reported start time.
+    private func segmentID(isFinal: Bool) -> UUID {
+        if let volatileSegmentID {
+            if isFinal {
+                self.volatileSegmentID = nil
+            }
+            return volatileSegmentID
+        }
+        let id = UUID()
+        if !isFinal {
+            volatileSegmentID = id
+        }
+        return id
+    }
+
+    /// Stamp converted buffers on the analyzer sample clock so transcript ranges line up.
+    private func rememberAnalyzerAudio(_ buffer: AVAudioPCMBuffer) {
+        guard let stored = PCMBufferCopy.clone(buffer),
+              let format = analyzerFormat
+        else {
+            return
+        }
+
+        let start = Double(analyzerSamples) / max(format.sampleRate, 1)
+        analyzerSamples += Int64(stored.frameLength)
+        audioRing.append(TimedAnalyzerBuffer(startTime: start, buffer: stored))
+
+        let newestEnd = Double(analyzerSamples) / max(format.sampleRate, 1)
+        let cutoff = newestEnd - ringSeconds
+        audioRing.removeAll { timed in
+            let duration = Double(timed.buffer.frameLength) / max(timed.buffer.format.sampleRate, 1)
+            return timed.startTime + duration < cutoff
+        }
+    }
+
+    private func sliceRing(from start: TimeInterval, to end: TimeInterval) -> AVAudioPCMBuffer? {
+        guard end > start, analyzerFormat != nil else { return nil }
+
+        var pieces: [AVAudioPCMBuffer] = []
+        for timed in audioRing {
+            let sampleRate = timed.buffer.format.sampleRate
+            let bufferEnd = timed.startTime + (Double(timed.buffer.frameLength) / max(sampleRate, 1))
+            let overlapStart = max(start, timed.startTime)
+            let overlapEnd = min(end, bufferEnd)
+            guard overlapEnd > overlapStart else { continue }
+
+            let startFrame = AVAudioFrameCount(((overlapStart - timed.startTime) * sampleRate).rounded(.down))
+            let endFrame = AVAudioFrameCount(((overlapEnd - timed.startTime) * sampleRate).rounded(.up))
+            let clampedEnd = min(endFrame, timed.buffer.frameLength)
+            guard clampedEnd > startFrame,
+                  let slice = slice(timed.buffer, startFrame: startFrame, endFrame: clampedEnd)
+            else {
+                continue
+            }
+            pieces.append(slice)
+        }
+
+        return AudioFeatureEmbedding.concatenate(pieces)
+    }
+
+    private func slice(
+        _ buffer: AVAudioPCMBuffer,
+        startFrame: AVAudioFrameCount,
+        endFrame: AVAudioFrameCount
+    ) -> AVAudioPCMBuffer? {
+        let frameCount = endFrame - startFrame
+        guard frameCount > 0,
+              let output = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: frameCount)
+        else {
+            return nil
+        }
+        output.frameLength = frameCount
+
+        let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let destination = UnsafeMutableAudioBufferListPointer(output.mutableAudioBufferList)
+        guard source.count == destination.count else { return nil }
+
+        let bytesPerFrame = Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
+        guard bytesPerFrame > 0 else { return nil }
+
+        for index in 0..<source.count {
+            guard let src = source[index].mData, let dst = destination[index].mData else { return nil }
+            memcpy(
+                dst,
+                src.advanced(by: Int(startFrame) * bytesPerFrame),
+                Int(frameCount) * bytesPerFrame
+            )
+            destination[index].mDataByteSize = UInt32(Int(frameCount) * bytesPerFrame)
+        }
+        return output
+    }
+}
+
+private struct TimedAnalyzerBuffer {
+    var startTime: TimeInterval
+    var buffer: AVAudioPCMBuffer
 }
 
 public final class PreviewSpeechRecognitionService: SpeechRecognizing, @unchecked Sendable {
@@ -169,6 +342,12 @@ public final class PreviewSpeechRecognitionService: SpeechRecognizing, @unchecke
 
     public func stop() async {
         continuation.finish()
+    }
+
+    public func recentPCM(from start: TimeInterval, to end: TimeInterval) -> Any? {
+        _ = start
+        _ = end
+        return nil
     }
 
     public func emit(_ update: TranscriptUpdate) {

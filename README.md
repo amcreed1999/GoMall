@@ -40,12 +40,13 @@ That command uses the root `Package.swift` and does not require Tuist or Xcode. 
 
 ## What the app does
 
-1. Start a local session from Home.
-2. The iPhone captures microphone audio with `AVAudioEngine` and transcribes it with `SpeechAnalyzer` / `SpeechTranscriber` / `SpeechDetector`.
-3. `MetricsEngine` computes a 15-second rolling speaking pace (silence excluded), speaking-turn duration, average/peak WPM, and longest turn.
-4. `CoachingEngine` raises a pace event after 5 seconds above the WPM threshold (default 170) and a duration event after 60 seconds of continuous speech, with a 30-second cooldown.
-5. Coaching events are delivered to the Watch as haptics when it is reachable; otherwise the iPhone plays a fallback haptic. Stale events expire and are not delivered late.
-6. After the session, review the report, copy the transcript, export plain text or Markdown, or copy the transcript with the AI coaching prompt.
+1. Optionally enroll your voice in Settings. GoMall stores only an on-device embedding and discards the enrollment recording.
+2. Start a local session from Home.
+3. The iPhone captures microphone audio with `AVAudioEngine` and transcribes it with `SpeechAnalyzer` / `SpeechTranscriber` / `SpeechDetector`. Enrolled sessions match each transcript slice to that embedding and label **You** or **Other speaker**.
+4. `MetricsEngine` computes a 15-second rolling speaking pace (silence excluded), speaking-turn duration, average/peak WPM, and longest turn. After a speaker is identified, those figures and Watch haptics follow your speech only.
+5. `CoachingEngine` raises a pace event after 5 seconds above the WPM threshold (default 170) and a duration event after 60 seconds of continuous speech, with a 30-second cooldown.
+6. Coaching events are delivered to the Watch as haptics when it is reachable; otherwise the iPhone plays a fallback haptic. Stale events expire and are not delivered late.
+7. After the session, review the report, copy the transcript, export plain text or Markdown, or copy the transcript with the AI coaching prompt.
 
 Unattributed speech is labeled **conversation-wide**. Metrics describe the conversation as a whole unless a speaker has been identified.
 
@@ -67,7 +68,7 @@ Raw audio retention is **off** by default. Transcripts stay on device according 
 ```
 ConversationCoach/App/          iOS app entry and composition
 Features/{Home,LiveSession,SessionReport,History,Settings}/
-Core/{Audio,Speech,Metrics,Coaching,Persistence,WatchConnectivity,Export,Session}/
+Core/{Audio,Speech,Speaker,Metrics,Coaching,Persistence,WatchConnectivity,Export,Session}/
 Models/                         Domain models shared by the core module
 WatchApp/                       watchOS companion
 Tests/                          Swift Testing unit tests
@@ -77,4 +78,4 @@ Tuist manifests: `Tuist.swift`, `Project.swift`. `Package.swift` exists so `swif
 
 ## Privacy
 
-All audio, transcripts, metrics, and settings remain on the device. There is no network client in this MVP.
+All audio, transcripts, metrics, settings, and the optional voice embedding remain on the device. Enrollment and session audio are processed in memory and are not stored. There is no network client in this MVP.

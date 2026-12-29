@@ -28,6 +28,7 @@ let project = Project(
                 "Core/Metrics/**/*.swift",
                 "Core/Coaching/**/*.swift",
                 "Core/Export/**/*.swift",
+                "Core/Speaker/**/*.swift",
             ],
             settings: .settings(
                 base: [

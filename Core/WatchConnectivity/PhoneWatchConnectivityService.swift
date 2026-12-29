@@ -9,6 +9,7 @@ import UIKit
 public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCSessionDelegate, @unchecked Sendable {
     private let stateLock = NSLock()
     private var _connectionState: WatchConnectionState = .unavailable
+    private var activationRequested = false
 
     public var connectionState: WatchConnectionState {
         stateLock.lock()
@@ -27,7 +28,15 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
         }
         let session = WCSession.default
         session.delegate = self
-        session.activate()
+        stateLock.lock()
+        let shouldActivate = !activationRequested && session.activationState == .notActivated
+        if shouldActivate {
+            activationRequested = true
+        }
+        stateLock.unlock()
+        if shouldActivate {
+            session.activate()
+        }
         refreshState(session)
     }
 
@@ -35,7 +44,7 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
         guard WCSession.isSupported() else { return false }
         let session = WCSession.default
         refreshState(session)
-        guard session.activationState == .activated else { return false }
+        guard session.activationState == .activated, session.isWatchAppInstalled else { return false }
 
         // Build the payload and snapshot reachability on this thread before any await.
         let payload = event.watchConnectivityPayload
@@ -78,11 +87,18 @@ public final class PhoneWatchConnectivityService: NSObject, WatchConnecting, WCS
     }
 
     public func sessionDidDeactivate(_ session: WCSession) {
+        stateLock.lock()
+        activationRequested = true
+        stateLock.unlock()
         session.activate()
         refreshState(session)
     }
 
     public func sessionReachabilityDidChange(_ session: WCSession) {
+        refreshState(session)
+    }
+
+    public func sessionWatchStateDidChange(_ session: WCSession) {
         refreshState(session)
     }
 
@@ -150,10 +166,10 @@ public final class PreviewWatchConnectivityService: WatchConnecting, @unchecked 
     public func activate() {}
 
     public func sendCoachingEvent(_ event: CoachingEvent) async -> Bool {
-        lock.lock()
-        _sentEvents.append(event)
-        let state = _connectionState
-        lock.unlock()
-        return state == .reachable || state == .connected
+        lock.withLock {
+            _sentEvents.append(event)
+            let state = _connectionState
+            return state == .reachable || state == .connected
+        }
     }
 }

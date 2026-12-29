@@ -5,8 +5,10 @@ import Foundation
 /// Rolling WPM uses a wall-clock window of ``CoachingThresholds/paceWindowSeconds``
 /// and divides words by speaking seconds only, so silence does not dilute pace.
 /// Transcript revisions replace the previous word count for the same segment ID.
+/// When any segment is attributed, pace and turns follow the user's speech only.
 public struct MetricsEngine: Sendable, Equatable {
     public var thresholds: CoachingThresholds
+    public var userSpeechOnly = false
 
     private var segments: [UUID: TrackedSegment]
     private var currentTime: TimeInterval
@@ -55,13 +57,11 @@ public struct MetricsEngine: Sendable, Equatable {
     public func snapshot() -> SessionMetrics {
         let intervals = mergedSpeakingIntervals()
         let speakingSeconds = intervals.reduce(0) { $0 + ($1.end - $1.start) }
-        let words = segments.values.reduce(0) { $0 + $1.wordCount }
+        let words = scoredSegments.reduce(0) { $0 + $1.wordCount }
         let average = speakingSeconds > 0 ? (Double(words) / speakingSeconds) * 60 : 0
         let currentTurn = currentTurnDuration()
         let longest = max(completedLongestTurn, currentTurn)
-        let attributed = segments.values.contains { $0.speaker.isAttributed }
-        let unattributed = segments.values.contains { !$0.speaker.isAttributed }
-        let conversationWide = segments.isEmpty || unattributed || !attributed
+        let conversationWide = !scoresUserSpeechOnly
 
         return SessionMetrics(
             currentWPM: rollingWPM(at: currentTime),
@@ -78,7 +78,18 @@ public struct MetricsEngine: Sendable, Equatable {
     }
 
     public var trackedWordCount: Int {
-        segments.values.reduce(0) { $0 + $1.wordCount }
+        scoredSegments.reduce(0) { $0 + $1.wordCount }
+    }
+
+    private var scoresUserSpeechOnly: Bool {
+        userSpeechOnly || segments.values.contains { $0.speaker.isAttributed }
+    }
+
+    private var scoredSegments: [TrackedSegment] {
+        if scoresUserSpeechOnly {
+            return segments.values.filter { $0.speaker == .user }
+        }
+        return Array(segments.values)
     }
 
     // MARK: - Rolling pace
@@ -99,7 +110,7 @@ public struct MetricsEngine: Sendable, Equatable {
     }
 
     private func wordsSpoken(from windowStart: TimeInterval, to windowEnd: TimeInterval) -> Double {
-        segments.values.reduce(0) { partial, segment in
+        scoredSegments.reduce(0) { partial, segment in
             let overlap = overlapDuration(
                 start: segment.startTime,
                 end: segment.endTime,
@@ -143,7 +154,7 @@ public struct MetricsEngine: Sendable, Equatable {
 
         for interval in intervals.dropFirst() {
             let gap = interval.start - currentEnd
-            if gap >= thresholds.silenceResetSeconds {
+            if gap >= thresholds.silenceResetSeconds || otherSpeakerSpoke(from: currentEnd, to: interval.start) {
                 completedLongestTurn = max(completedLongestTurn, currentEnd - currentStart)
                 currentStart = interval.start
                 currentEnd = interval.end
@@ -160,15 +171,31 @@ public struct MetricsEngine: Sendable, Equatable {
     private mutating func closeTurnIfSilenceElapsed() {
         guard let start = turnStart, let end = lastSpeechEnd else { return }
         let silence = currentTime - end
-        if silence >= thresholds.silenceResetSeconds {
+        if silence >= thresholds.silenceResetSeconds || otherSpeakerEndedTurn(after: end) {
             completedLongestTurn = max(completedLongestTurn, end - start)
             turnStart = nil
             lastSpeechEnd = nil
         }
     }
 
+    private func otherSpeakerEndedTurn(after userEnd: TimeInterval) -> Bool {
+        otherSpeakerSpoke(from: userEnd, to: currentTime)
+    }
+
+    private func otherSpeakerSpoke(from start: TimeInterval, to end: TimeInterval) -> Bool {
+        guard scoresUserSpeechOnly, end > start else { return false }
+        return segments.values.contains { segment in
+            segment.speaker == .other
+                && segment.endTime > start
+                && segment.startTime < end
+        }
+    }
+
     private func currentTurnDuration() -> TimeInterval {
         guard let start = turnStart, let end = lastSpeechEnd else { return 0 }
+        if otherSpeakerEndedTurn(after: end) {
+            return 0
+        }
         let silence = currentTime - end
         if silence >= thresholds.silenceResetSeconds {
             return 0
@@ -178,6 +205,9 @@ public struct MetricsEngine: Sendable, Equatable {
 
     private func isCurrentlySpeaking() -> Bool {
         guard let end = lastSpeechEnd else { return false }
+        if otherSpeakerEndedTurn(after: end) {
+            return false
+        }
         return (currentTime - end) < thresholds.silenceResetSeconds
     }
 
@@ -190,7 +220,7 @@ public struct MetricsEngine: Sendable, Equatable {
     // MARK: - Intervals
 
     private func mergedSpeakingIntervals() -> [SpeakingInterval] {
-        let raw = segments.values
+        let raw = scoredSegments
             .filter { $0.duration > 0 || $0.wordCount > 0 }
             .map { segment -> SpeakingInterval in
                 if segment.duration > 0 {

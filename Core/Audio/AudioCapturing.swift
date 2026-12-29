@@ -9,6 +9,7 @@ public enum AudioCaptureError: Error, Sendable, Equatable {
 /// Microphone capture used by a live coaching session.
 public protocol AudioCapturing: AnyObject, Sendable {
     var isRunning: Bool { get }
+    var sink: AudioBufferSink? { get set }
     func requestPermission() async -> Bool
     func start() async throws
     func stop()

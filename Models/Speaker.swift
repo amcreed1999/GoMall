@@ -2,9 +2,9 @@ import Foundation
 
 /// Who produced a transcript segment.
 ///
-/// SpeechAnalyzer does not attribute speakers in this MVP, so live segments
-/// default to ``unknown``. Metrics derived from unattributed speech are
-/// conversation-wide rather than personal.
+/// SpeechAnalyzer does not attribute speakers. Live segments stay ``unknown``
+/// until an enrolled voice profile matches the audio. Metrics derived from
+/// unattributed speech are conversation-wide rather than personal.
 public enum Speaker: String, Codable, Sendable, Equatable, CaseIterable {
     case user
     case other

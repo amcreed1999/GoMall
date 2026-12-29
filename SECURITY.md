@@ -12,4 +12,4 @@ Use [GitHub Private Vulnerability Reporting](https://github.com/amcreed1999/GoMa
 
 ## Privacy note
 
-GoMall processes speech on-device and collects no user data. There is no backend, account system, or cloud inference path in this project.
+GoMall processes speech on-device and collects no user data. An optional voice embedding used for speaker labels stays on the device. There is no backend, account system, or cloud inference path in this project.

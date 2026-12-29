@@ -10,6 +10,7 @@ final class WatchSessionModel: NSObject, WCSessionDelegate {
     var lastEvent: CoachingEvent?
     var statusText = "Waiting for iPhone"
     var isReachable = false
+    private var activationRequested = false
 
     override init() {
         super.init()
@@ -23,6 +24,8 @@ final class WatchSessionModel: NSObject, WCSessionDelegate {
         }
         let session = WCSession.default
         session.delegate = self
+        guard !activationRequested, session.activationState == .notActivated else { return }
+        activationRequested = true
         session.activate()
     }
 
@@ -34,10 +37,14 @@ final class WatchSessionModel: NSObject, WCSessionDelegate {
         // Extract Sendable values on the delegate thread before hopping actors.
         let isReachable = session.isReachable
         let statusText = activationState == .activated ? "Connected to iPhone" : "Connecting…"
+        let pendingEvent = CoachingEvent.fromWatchConnectivityPayload(session.receivedApplicationContext)
         _ = error
         Task { @MainActor in
             self.isReachable = isReachable
             self.statusText = statusText
+            if let pendingEvent {
+                self.handle(pendingEvent)
+            }
         }
     }
 

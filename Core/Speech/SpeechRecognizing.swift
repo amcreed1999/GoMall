@@ -5,6 +5,7 @@ public enum SpeechRecognitionError: Error, Sendable, Equatable {
     case unavailable
     case localeUnsupported
     case assetInstallationFailed
+    case audioFormatUnavailable
     case notRunning
 }
 
@@ -15,4 +16,6 @@ public protocol SpeechRecognizing: AnyObject, Sendable {
     func start() async throws
     func appendAudioBuffer(_ buffer: Any, time: TimeInterval) async
     func stop() async
+    /// Analyzer-timeline PCM for speaker matching. `nil` when the slice is unavailable.
+    func recentPCM(from start: TimeInterval, to end: TimeInterval) -> Any?
 }

@@ -114,32 +114,32 @@ public final class InMemorySessionStore: SessionPersisting, @unchecked Sendable 
     public init() {}
 
     public func loadSessions() async throws -> [CoachingSession] {
-        lock.lock()
-        defer { lock.unlock() }
-        return sessions.values.sorted { $0.startedAt > $1.startedAt }
+        lock.withLock {
+            sessions.values.sorted { $0.startedAt > $1.startedAt }
+        }
     }
 
     public func save(_ session: CoachingSession) async throws {
-        lock.lock()
-        sessions[session.id] = session
-        lock.unlock()
+        lock.withLock {
+            sessions[session.id] = session
+        }
     }
 
     public func delete(id: UUID) async throws {
-        lock.lock()
-        sessions[id] = nil
-        lock.unlock()
+        lock.withLock {
+            sessions[id] = nil
+        }
     }
 
     public func loadSettings() async throws -> AppSettings {
-        lock.lock()
-        defer { lock.unlock() }
-        return settings
+        lock.withLock {
+            settings
+        }
     }
 
     public func saveSettings(_ settings: AppSettings) async throws {
-        lock.lock()
-        self.settings = settings
-        lock.unlock()
+        lock.withLock {
+            self.settings = settings
+        }
     }
 }
